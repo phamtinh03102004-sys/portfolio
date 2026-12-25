@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TÍNH TÍNH — ASTRA AI CINEMATIC PRO</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:white;font-family:Arial,sans-serif;overflow:hidden}
+main{position:fixed;inset:0;display:grid;place-items:center}
+canvas{width:min(100vw,177.777778vh);height:auto;display:block}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;background:radial-gradient(ellipse at 50% 45%,#122e55ee,#03091af5 55%,#000 100%);text-align:center;padding:18px;z-index:5}
+#menu.hide{display:none}
+.emblem{width:110px;height:110px;border:2px solid #71ddff;border-radius:50%;display:grid;place-items:center;font-size:42px;font-weight:900;letter-spacing:-5px;box-shadow:0 0 45px #00afff80,inset 0 0 25px #00aaff50;color:#d9faff;position:relative}
+.emblem:after{content:"";position:absolute;inset:-11px;border:2px dashed #62d9ff88;border-radius:50%;animation:spin 12s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.brand{margin-top:26px;letter-spacing:9px;color:#8feaff;font-weight:bold;font-size:17px}
+h1{font-size:clamp(32px,7vw,105px);margin:22px 0 8px;background:linear-gradient(115deg,#80b7ff,#fff,#9cf6ff,#ac95ff,#fff);color:transparent;background-clip:text;-webkit-background-clip:text}
+.sub{color:#97b8dc;letter-spacing:5px;font-size:clamp(10px,1.1vw,16px);margin:12px 0 30px}
+.row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+button{border:1px solid #5edbff;color:#d6f8ff;background:#0a213e;border-radius:35px;padding:15px 24px;font-size:14px;letter-spacing:1px;cursor:pointer;font-weight:bold;transition:.25s}
+button:hover{transform:scale(1.05);background:#13567e;box-shadow:0 0 28px #00cfff60}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:linear-gradient(110deg,#006ccc,#00b6da);color:#fff;box-shadow:0 0 26px #008bff70}
+.record{border-color:#ce8aff;background:#32184e;color:#eedbff}
+label{font-size:14px;color:#b6cde8;margin-top:23px;cursor:pointer}
+input{accent-color:#00dfff}
+#info{color:#7b9fc4;font-size:12px;line-height:1.7;margin-top:18px;max-width:570px}
+#tools{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:7px;opacity:0;transition:.3s;white-space:nowrap;z-index:3}
+#tools.show,#tools:hover{opacity:1}
+#tools button{font-size:11px;padding:10px 13px;background:#071b35dd}
+#progress{position:fixed;bottom:0;left:0;height:3px;background:linear-gradient(90deg,#505aff,#00ffff);box-shadow:0 0 13px #00dfff}
+#status{position:fixed;top:17px;right:20px;color:#ff829c;font-size:12px;letter-spacing:2px;z-index:4}
+</style>
+</head>
+<body>
+<main><canvas id="screen" width="1920" height="1080"></canvas></main>
+<div id="menu">
+<div class="emblem">TT</div>
+<div class="brand">TÍNH TÍNH</div>
+<h1>GPT 6.3 ASTRA</h1>
+<div class="sub">AI UNIVERSE · CINEMATIC EDITION</div>
+<div class="row">
+<button class="primary" id="play">▶ XEM VIDEO</button>
+<button class="record" id="record">● XUẤT VIDEO WEBM</button>
+</div>
+<label><input type="checkbox" id="voice" checked> Thuyết minh tiếng Việt khi xem</label>
+<div id="info">FULL HD · 45 GIÂY · ÂM THANH ĐIỆN ẢNH<br>
+Giọng đọc phụ thuộc trình duyệt. Bản ghi WebM gồm hình ảnh và nhạc nền, không gồm giọng đọc hệ thống.</div>
+</div>
+<div id="tools">
+<button id="again">↻ PHÁT LẠI</button>
+<button id="mute">♫ NHẠC</button>
+<button id="fs">⛶ TOÀN MÀN HÌNH</button>
+<button id="exit">✕ ĐÓNG</button>
+</div>
+<div id="progress"></div>
+<div id="status"></div>
+<script>
+"use strict";
+const $=x=>document.getElementById(x);
+const canvas=$("screen"),c=canvas.getContext("2d");
+const W=1920,H=1080,X=960,Y=540,D=45;
+const PI=Math.PI,TAU=2*PI;
+const sin=Math.sin,cos=Math.cos;
+const clamp=x=>Math.max(0,Math.min(1,x));
+const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+const ease=x=>1-Math.pow(1-clamp(x),4);
+const fade=(t,a,b,f=.7)=>smooth((t-a)/f)*smooth((b-t)/f);
+let seed=63123;
+function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+let running=false,recording=false,muted=false,started=0,frame=0;
+let ac=null,master=null,audioOut=null,recorder=null,media=null;
+let chunks=[],speechIndex=0,hideTimer,abortRecording=false;
+let downloadURL=null;
+const stars=Array.from({length:1800},()=>({
+ a:rand()*TAU,z:rand(),v:.05+rand()*.23,s:.5+rand()*2.3,p:rand()*TAU
+}));
+const neural=Array.from({length:520},(_,i)=>{
+ let z=1-2*(i+.5)/520,a=i*2.39996323;
+ let r=Math.sqrt(1-z*z);
+ return [r*cos(a),r*sin(a),z];
+});
+const lines=Array.from({length:85},()=>({
+ x:rand()*W,y:rand()*H,l:30+rand()*250,v:20+rand()*90
+}));
+function glow(x,y,r,col,a){
+ if(r<=0||a<=0)return;
+ let grad=c.createRadialGradient(x,y,0,x,y,r);
+ grad.addColorStop(0,`rgba(${col},${a})`);
+ grad.addColorStop(.25,`rgba(${col},${a*.45})`);
+ grad.addColorStop(1,`rgba(${col},0)`);
+ c.fillStyle=grad;c.fillRect(x-r,y-r,r*2,r*2);
+}
+function line(x1,y1,x2,y2,col,w=1){
+ c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);
+ c.strokeStyle=col;c.lineWidth=w;c.stroke();
+}
+function ellipse(x,y,rx,ry,angle,col,w=1,a=0,b=TAU){
+ if(rx<=0||ry<=0)return;
+ c.beginPath();c.ellipse(x,y,rx,ry,angle,a,b);
+ c.strokeStyle=col;c.lineWidth=w;c.stroke();
+}
+function txt(s,x,y,size,col="#fff",weight=700,space=0,alpha=1,max=1820){
+ if(alpha<=0)return;
+ c.save();c.globalAlpha*=clamp(alpha);
+ c.font=`${weight} ${size}px Arial,sans-serif`;
+ c.textAlign="center";c.textBaseline="middle";
+ if("letterSpacing" in c)c.letterSpacing=space+"px";
+ c.fillStyle=col;c.fillText(s,x,y,max);c.restore();
+}
+function metallic(s,x,y,size,a,scale=1){
+ if(a<=0)return;
+ c.save();c.translate(x,y);c.scale(scale,scale);
+ c.globalAlpha*=a;
+ let grad=c.createLinearGradient(0,-size*.6,0,size*.6);
+ grad.addColorStop(0,"#4c81c4");
+ grad.addColorStop(.2,"#c4f3ff");
+ grad.addColorStop(.36,"#ffffff");
+ grad.addColorStop(.5,"#a6d9ff");
+ grad.addColorStop(.54,"#557cae");
+ grad.addColorStop(.76,"#edfaff");
+ grad.addColorStop(1,"#76baff");
+ for(let j=7;j>0;j--)txt(s,0,j*1.6,size,"#123559",900,4);
+ c.shadowColor="#299cff";c.shadowBlur=38;
+ txt(s,0,0,size,grad,900,4);
+ c.restore();
+}
+function space(t){
+ c.fillStyle="#01030b";c.fillRect(0,0,W,H);
+ glow(X+sin(t*.3)*370,Y,1200,"8,42,109",.5);
+ glow(1550,210+cos(t*.3)*160,820,"86,19,165",.29);
+ glow(300,850,860,"0,120,190",.2);
+ c.save();c.globalCompositeOperation="lighter";
+ let warp=.12+fade(t,4,10,1)+fade(t,15,18,1)+fade(t,31,36,1)+fade(t,38,41,1);
+ for(let s of stars){
+  let z=(s.z+t*s.v*.33)%1,r=1180*z*z;
+  let a=s.a+t*.012;
+  let dx=cos(a)*1.75,dy=sin(a);
+  let x=X+dx*r,y=Y+dy*r;
+  if(x<0||x>W||y<0||y>H)continue;
+  let len=1+warp*130*z*z;
+  let alpha=(.28+.65*z)*(.7+.3*sin(t*2+s.p));
+  line(x,y,x+dx*len,y+dy*len,
+    `rgba(151,214,255,${alpha})`,.35+s.s*z);
+ }
+ c.restore();
+}
+function tunnel(t,k){
+ if(k<=0)return;
+ c.save();c.globalAlpha=k;c.globalCompositeOperation="lighter";
+ for(let i=0;i<23;i++){
+  let z=(i/23+t*.38)%1,r=30+1100*z*z;
+  ellipse(X,Y,r*1.5,r,t*.04,
+   `rgba(40,172,255,${.5*(1-z)})`,1+z*2,0,TAU);
+  ellipse(X,Y,r*1.5,r,t*.12,
+   `rgba(129,90,255,${.6*(1-z)})`,3,i+t,i+t+1);
+ }
+ for(let i=0;i<60;i++){
+  let a=i*TAU/60+t*.04;
+  line(X+cos(a)*110,Y+sin(a)*65,
+   X+cos(a)*1600,Y+sin(a)*1050,"#5abaff25",1.5);
+ }
+ glow(X,Y,240,"126,241,255",.7);
+ c.restore();
+}
+function emblem(t,x,y,r,k){
+ if(k<=0)return;
+ c.save();c.globalAlpha=k;
+ glow(x,y,r*2,"0,154,255",.44);
+ for(let j=0;j<5;j++){
+  let rr=r*(1+j*.085);
+  let a=t*(j%2===0?1:-1)*(.6+j*.12);
+  ellipse(x,y,rr,rr,0,"#69d9ff8a",j===0?4:1.5,a,a+TAU*.79);
+  ellipse(x,y,rr,rr,0,"#e3fcff",3,a+2.2,a+2.6);
+ }
+ for(let i=0;i<72;i++){
+  let a=i*TAU/72-t*.2;
+  let r1=r*1.39,r2=r1+(i%6===0?17:7);
+  line(x+cos(a)*r1,y+sin(a)*r1,x+cos(a)*r2,y+sin(a)*r2,
+  i%6===0?"#acfaff":"#37649a",2);
+ }
+ metallic("TT",x,y,r*.92,1);
+ c.restore();
+}
+const tmp=document.createElement("canvas");
+tmp.width=W;tmp.height=H;
+let tc=tmp.getContext("2d");
+tc.font="900 170px Arial";tc.textAlign="center";
+tc.textBaseline="middle";tc.fillStyle="#fff";
+tc.fillText("TÍNH TÍNH",X,690);
+const data=tc.getImageData(0,0,W,H).data;
+const particles=[];
+for(let y=500;y<850;y+=5){
+ for(let x=100;x<1820;x+=5){
+  if(data[(y*W+x)*4+3]>100){
+   let a=rand()*TAU,r=500+rand()*1100;
+   particles.push({x,y,sx:X+cos(a)*r,sy:Y+sin(a)*r,d:rand()*.7});
+  }
+ }
+}
+function intro(t){
+ let k=fade(t,0,5.8,.55);
+ if(!k)return;
+ emblem(t,X,325,125,k*ease(t/1.6));
+ c.save();c.globalAlpha=k;
+ c.globalCompositeOperation="lighter";
+ for(let p of particles){
+  let f=ease((t-p.d)/1.8);
+  let v=smooth((t-4.5)/1.4);
+  let x=p.sx*(1-f)+p.x*f+(p.x-X)*v*2.7;
+  let y=p.sy*(1-f)+p.y*f+(p.y-690)*v*2.7;
+  c.fillStyle="#6be5ffae";c.fillRect(x,y,3,3);
+ }
+ c.restore();
+ metallic("TÍNH TÍNH",X,690,170,fade(t,1.5,5.4,.7));
+ txt("P R E S E N T S",X,850,31,"#8eeaff",400,10,fade(t,2,5.3));
+}
+function sphere(t,x,y,r,k){
+ if(k<=0)return;
+ c.save();c.globalAlpha=k;
+ c.globalCompositeOperation="lighter";
+ glow(x,y,r*2.1,"0,109,255",.44);
+ glow(x,y,r*1.2,"20,213,255",.23);
+ let pts=[],a=t*.62,b=t*.28;
+ for(let n of neural){
+  let xx=n[0]*cos(a)+n[2]*sin(a);
+  let zz=-n[0]*sin(a)+n[2]*cos(a);
+  let yy=n[1]*cos(b)-zz*sin(b);
+  let z=n[1]*sin(b)+zz*cos(b);
+  let rr=r*(1+.045*sin(t*3+z*9)+.02*cos(xx*15+t));
+  pts.push([x+xx*rr,y+yy*rr,z]);
+ }
+ for(let i=0;i<pts.length;i++){
+  let p=pts[i];
+  for(let h of [13,21,34,55]){
+   let q=pts[i+h];if(!q)continue;
+   if(Math.abs(p[2]-q[2])<.36){
+    line(p[0],p[1],q[0],q[1],
+    `rgba(47,188,255,${.08+.105*(p[2]+1)})`,1.25);
+   }
+  }
+  let pulse=.5+.5*sin(t*4+i*.2);
+  c.beginPath();c.arc(p[0],p[1],1.4+(p[2]+1)*1.2+pulse,0,TAU);
+  c.fillStyle=`rgba(146,245,255,${.28+.3*(p[2]+1)})`;c.fill();
+  if(i%35===0)glow(p[0],p[1],25,"60,219,255",pulse*.65);
+ }
+ for(let i=0;i<9;i++){
+  let angle=i*.46+t*.18;
+  ellipse(x,y,r*(1.1+i*.055),r*(.23+i*.055),angle,
+    `rgba(85,${155+i*10},255,${.5-i*.035})`,
+    i%3===0?3:1.5,t*.7+i,t*.7+i+4.6);
+ }
+ for(let i=0;i<120;i++){
+  let a=i*TAU/120+t*.12;
+  let r1=r*1.63,r2=r1+(i%10===0?23:6);
+  line(x+cos(a)*r1,y+sin(a)*r1,x+cos(a)*r2,y+sin(a)*r2,
+  "#66cfff85",1.5);
+ }
+ glow(x,y,r*.52,"0,230,255",.52);
+ glow(x,y,r*.17,"188,255,255",.9);
+ c.restore();
+}
+function grid(t,k){
+ if(!k)return;
+ c.save();c.globalAlpha=k;
+ for(let i=-20;i<=20;i++){
+  line(X+i*32,650,X+i*210,1080,"#2979be4f",1.5);
+ }
+ for(let i=0;i<17;i++){
+  let z=(i/17+t*.28)%1;
+  let y=650+450*z*z;
+  line(0,y,W,y,`rgba(44,151,255,${.12+.23*z})`,1.5);
+ }
+ glow(X,655,700,"0,137,255",.3);c.restore();
+}
+function hologram(t,x,y,k,index){
+ if(!k)return;
+ c.save();c.globalAlpha=k;
+ c.translate(x,y);c.rotate(-.055);
+ c.fillStyle="#071c3daa";c.fillRect(-405,-270,810,540);
+ c.strokeStyle="#4cdbff99";c.lineWidth=2;
+ c.strokeRect(-405,-270,810,540);
+ for(let i=0;i<14;i++){
+  line(-380,-230+i*35,380,-230+i*35,"#3a8fec25");
+ }
+ for(let i=0;i<20;i++){
+  line(-380+i*40,-230,-380+i*40,230,"#3a8fec25");
+ }
+ if(index===1){
+  let code=[
+   "const vision = new Idea();",
+   "function createFuture() {",
+   "  let dream = imagine();",
+   "  return build(dream);",
+   "}",
+   "const result = createFuture();",
+   "render(result);",
+   "READY  ▮"
+  ];
+  c.font="bold 31px monospace";c.textAlign="left";
+  for(let i=0;i<code.length;i++){
+   c.fillStyle=i%3===0?"#c894ff":"#76edff";
+   c.fillText(code[i].slice(0,Math.floor((t*14+i*3)%90)), -355,-170+i*50);
+  }
+ }else if(index===2){
+  for(let i=0;i<14;i++){
+   let h=70+200*(.5+.5*sin(i*.68+t*1.2))+i*5;
+   let q=c.createLinearGradient(0,180-h,0,180);
+   q.addColorStop(0,"#64ffff");q.addColorStop(1,"#2743b9");
+   c.fillStyle=q;c.fillRect(-345+i*50,180-h,30,h);
+  }
+  c.beginPath();
+  for(let i=0;i<=80;i++){
+   let x=-355+i*9,y=70-i*2.3+sin(i*.21+t)*40;
+   if(i===0)c.moveTo(x,y);else c.lineTo(x,y);
+  }
+  c.strokeStyle="#d5a5ff";c.lineWidth=5;c.stroke();
+ }else{
+  for(let j=0;j<9;j++){
+   let r=50+j*19;
+   ellipse(0,0,r,r*.68,j*.38+t*.25,
+    `rgba(93,${160+j*10},255,.8)`,3);
+  }
+  for(let i=0;i<160;i++){
+   let a=i*.37+t,r=40+i*1.2;
+   c.fillStyle=i%2?"#8effff":"#bd88ff";
+   c.fillRect(cos(a)*r,sin(a)*r,4,4);
+  }
+  glow(0,0,140,"0,203,255",.75);
+ }
+ let scan=-245+((t*165)%490);
+ line(-400,scan,400,scan,"#7dffff",2);
+ c.restore();
+}
+function feature(t,a,b,title,sub,index){
+ let k=fade(t,a,b,.55);if(!k)return;
+ hologram(t,525,520,k,index);
+ let x=1430+60*(1-ease((t-a)/.7));
+ txt("0"+index+" / ASTRA",x,315,27,"#65dfff",700,5,k,770);
+ txt(title,x,470,76,"#fff",900,1,k,820);
+ txt(sub,x,590,33,"#a2d5fe",400,0,k,785);
+ line(x-240,685,x+240,685,`rgba(95,224,255,${k*.8})`,2);
+ glow(x,685,110,"0,224,255",k*.45);
+}
+function bigTitle(t,a,b,title,sub){
+ let k=fade(t,a,b,.8);if(!k)return;
+ let y=495+55*(1-ease((t-a)/.9));
+ c.save();c.globalAlpha=k;
+ c.shadowColor="#357eff";c.shadowBlur=42;
+ txt(title,X,y,96,"#f5fbff",900,3);
+ c.shadowBlur=0;
+ txt(sub,X,y+145,34,"#8cdeff",400,5);
+ c.restore();
+}
+function burst(t,start){
+ let u=(t-start)/1.8;
+ if(u<0||u>1)return;
+ c.save();c.globalCompositeOperation="lighter";
+ for(let i=0;i<420;i++){
+  let a=i*2.399963,d=(70+(i*137%1200))*ease(u);
+  let r=d+(30+i%160)*u;
+  line(X+cos(a)*d,Y+sin(a)*d,X+cos(a)*r,Y+sin(a)*r,
+  `rgba(${i%2?103:194},218,255,${(1-u)*.8})`,1+i%3);
+ }
+ glow(X,Y,1000*(.2+u),"114,212,255",.85*(1-u));
+ ellipse(X,Y,1500*u+1,900*u+1,0,`rgba(150,231,255,${1-u})`,5);
+ c.restore();
+}
+function lens(t,a){
+ let k=Math.exp(-Math.abs(t-a)*4);
+ if(k<.004)return;
+ c.save();c.globalCompositeOperation="lighter";c.globalAlpha=k;
+ let q=c.createLinearGradient(0,Y-7,0,Y+7);
+ q.addColorStop(0,"#0aafff00");q.addColorStop(.5,"#c7ffff");
+ q.addColorStop(1,"#0aafff00");
+ c.fillStyle=q;c.fillRect(0,Y-7,W,14);
+ glow(X,Y,560,"100,211,255",.9);
+ c.restore();
+}
+function draw(t){
+ space(t);
+ tunnel(t,fade(t,4.6,10.8,1));
+ tunnel(t,fade(t,31.4,36.4,1));
+ grid(t,fade(t,9,32,1));
+ intro(t);
+ bigTitle(t,5.4,10.2,"TƯƠNG LAI ĐÃ ĐẾN","KHI TRÍ TƯỞNG TƯỢNG KHÔNG CÒN GIỚI HẠN");
+ if(t>=9.4&&t<16.5){
+  let k=fade(t,9.4,16.5,.9);
+  sphere(t,X,460,220+35*ease((t-9.4)/2),k);
+  txt("KỶ NGUYÊN TRÍ TUỆ NHÂN TẠO",X,938,43,"#c3f5ff",700,5,k);
+ }
+ if(t>=15.6&&t<21){
+  let k=fade(t,15.6,21,.8);
+  sphere(t,X,Y,260,k*.28);
+  metallic("GPT 6.3",X,430,200,k,.72+.28*ease((t-15.6)/1.25));
+  c.save();c.shadowColor="#22cfff";c.shadowBlur=48;
+  txt("ASTRA",X,665,160,"#aff5ff",900,40,k);
+  c.restore();
+  txt("IMAGINE  •  CREATE  •  DISCOVER",X,845,29,"#a7d4ff",400,6,k);
+ }
+ feature(t,20.5,24.6,"LẬP TRÌNH","Biến ý tưởng thành từng dòng mã.",1);
+ feature(t,24.15,28.2,"PHÂN TÍCH","Khám phá góc nhìn từ dữ liệu.",2);
+ feature(t,27.75,32.1,"SÁNG TẠO","Đánh thức những ý tưởng mới.",3);
+ if(t>31&&t<36.8){
+  let k=fade(t,31,36.8,.75);
+  c.save();c.globalAlpha=k*.5;
+  for(let l of lines){
+   let y=(l.y+t*l.v)%H;
+   line(l.x,y,l.x,y+l.l,"#49bdff64",1.5);
+  }
+  c.restore();
+  bigTitle(t,32,36.5,"VƯỢT QUA GIỚI HẠN","CÙNG BẠN KIẾN TẠO TƯƠNG LAI");
+ }
+ if(t>35.4){
+  let k=fade(t,35.4,45.2,.9);
+  sphere(t,X,470,320,k*.18);
+  emblem(t,X,235,72,k);
+  metallic("GPT 6.3 ASTRA",X,505,145,k,.78+.22*ease((t-35.4)/1.7));
+  txt("KHAI MỞ TIỀM NĂNG",X,685,50,"#f2fcff",700,6,fade(t,36.8,44.8,.7));
+  txt("KIẾN TẠO TƯƠNG LAI",X,775,42,"#81e9ff",400,7,fade(t,37.9,44.8,.7));
+  txt("TÍNH TÍNH",X,950,34,"#bedcff",700,10,fade(t,39,44.7,.7));
+ }
+ const cuts=[5.1,9.8,15.9,20.65,24.3,27.9,31.75,35.8];
+ for(let a of cuts){
+  lens(t,a);
+  let k=Math.exp(-Math.abs(t-a)*12);
+  if(k>.005){
+   c.fillStyle=`rgba(200,240,255,${k*.58})`;c.fillRect(0,0,W,H);
+  }
+ }
+ for(let a of [4.95,15.8,31.6,35.65])burst(t,a);
+ let vignette=c.createRadialGradient(X,Y,400,X,Y,1100);
+ vignette.addColorStop(0,"#00000000");vignette.addColorStop(1,"#00000bc2");
+ c.fillStyle=vignette;c.fillRect(0,0,W,H);
+ c.fillStyle="#000006";c.fillRect(0,0,W,46);c.fillRect(0,H-46,W,46);
+ if(t>43.8){
+  c.fillStyle=`rgba(0,0,0,${smooth((t-43.8)/1.2)})`;
+  c.fillRect(0,0,W,H);
+ }
+}
+function music(){
+ const AudioCtx=window.AudioContext||window.webkitAudioContext;
+ if(!AudioCtx)return;
+ ac=new AudioCtx();ac.resume().catch(()=>{});
+ const a=ac,n=a.currentTime+.08;
+ master=a.createGain();master.gain.value=muted?0:.47;
+ let comp=a.createDynamicsCompressor();
+ comp.threshold.value=-18;comp.ratio.value=5;
+ master.connect(comp);comp.connect(a.destination);
+ audioOut=a.createMediaStreamDestination();comp.connect(audioOut);
+ function tone(freq,start,dur,vol,wave="sine",attack=.03,end=0){
+  let s=n+start,o=a.createOscillator(),v=a.createGain();
+  o.type=wave;o.frequency.setValueAtTime(freq,s);
+  if(end)o.frequency.exponentialRampToValueAtTime(end,s+dur);
+  v.gain.setValueAtTime(.0001,s);
+  v.gain.exponentialRampToValueAtTime(vol,s+Math.min(attack,dur*.4));
+  v.gain.exponentialRampToValueAtTime(.0001,s+dur);
+  o.connect(v);v.connect(master);o.start(s);o.stop(s+dur+.03);
+ }
+ function noise(start,dur,vol,rise=false){
+  let len=Math.floor(a.sampleRate*dur);
+  let buf=a.createBuffer(1,len,a.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+  let o=a.createBufferSource(),f=a.createBiquadFilter(),v=a.createGain(),s=n+start;
+  o.buffer=buf;f.type="lowpass";
+  f.frequency.setValueAtTime(rise?140:6500,s);
+  f.frequency.exponentialRampToValueAtTime(rise?7900:100,s+dur);
+  v.gain.setValueAtTime(rise?.0001:vol,s);
+  if(rise)v.gain.exponentialRampToValueAtTime(vol,s+dur*.88);
+  v.gain.exponentialRampToValueAtTime(.0001,s+dur);
+  o.connect(f);f.connect(v);v.connect(master);o.start(s);
+ }
+ let chords=[
+ [55,82.41,110,130.81,164.81],
+ [43.65,65.41,87.31,110,130.81],
+ [49,73.42,98,123.47,146.83],
+ [41.2,61.74,82.41,98,123.47]
+ ];
+ for(let i=0;i<22;i++){
+  chords[i%4].forEach((v,j)=>{
+   let dur=Math.min(4.1,44.9-i*2);
+   tone(v,i*2,dur,j<2?.13:.054,"sine",.6);
+   if(j>1)tone(v*2.004,i*2,dur,.037,"triangle",.8);
+  });
+ }
+ let ar=[220,329.63,440,523.25,659.25,523.25,440,329.63];
+ for(let i=0;i<76;i++){
+  let s=5+i*.5;
+  tone(135,s,.4,.34,"sine",.008,32);
+  if(i%2)noise(s,.16,.035);
+  if(s>=10&&s<36){
+   tone(ar[i%8],s,.62,.059,"triangle",.02);
+   tone(ar[(i+3)%8],s+.25,.35,.035,"sine",.018);
+   noise(s+.25,.055,.016);
+  }
+ }
+ [5.1,9.8,15.9,20.65,24.3,27.9,31.75,35.8].forEach(s=>{
+  noise(s-1.25,1.25,.19,true);noise(s,1.2,.14);
+  tone(170,s,2,.43,"sine",.01,27);
+  tone(780,s,.82,.07,"sine",.01,180);
+ });
+ [220,329.63,440,554.37,659.25,880].forEach((v,i)=>{
+  tone(v,36.5+i*.32,6.1,.099,"sine",.3);
+ });
+}
+const narration=[
+ [1.1,"Tính Tính, trân trọng giới thiệu."],
+ [5.6,"Khi trí tưởng tượng không còn giới hạn."],
+ [10.4,"Một kỷ nguyên trí tuệ nhân tạo mới bắt đầu."],
+ [16.3,"Giê pê tê, sáu chấm ba, A stra."],
+ [20.9,"Biến ý tưởng thành từng dòng mã."],
+ [24.6,"Khám phá góc nhìn từ dữ liệu."],
+ [28.3,"Đánh thức sức mạnh sáng tạo."],
+ [32.35,"Cùng bạn vượt qua giới hạn."],
+ [36.8,"A stra. Khai mở tiềm năng."],
+ [40.1,"Kiến tạo tương lai."]
+];
+function speak(t){
+ if(recording||!$("voice").checked||!("speechSynthesis" in window))return;
+ if(speechIndex>=narration.length||t<narration[speechIndex][0])return;
+ let item=narration[speechIndex++];
+ const synth=window.speechSynthesis;
+ let voices=synth.getVoices();
+ let v=voices.find(v=>v.lang.toLowerCase().startsWith("vi")&&v.localService);
+ if(!v)return;
+ synth.cancel();
+ let u=new SpeechSynthesisUtterance(item[1]);
+ u.lang="vi-VN";u.voice=v;u.rate=1.02;u.pitch=.92;u.volume=1;
+ synth.speak(u);
+}
+function closeAudio(){
+ if(ac){ac.close().catch(()=>{});ac=null}
+ master=null;audioOut=null;
+}
+function stopMedia(){
+ if(media){media.getTracks().forEach(t=>t.stop());media=null}
+}
+function recordingSetup(){
+ if(!window.MediaRecorder||!canvas.captureStream)throw Error("Unsupported");
+ let types=["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+ let mime=types.find(t=>MediaRecorder.isTypeSupported(t));
+ if(!mime)throw Error("Unsupported");
+ media=canvas.captureStream(30);
+ if(audioOut)audioOut.stream.getAudioTracks().forEach(track=>media.addTrack(track));
+ chunks=[];abortRecording=false;
+ recorder=new MediaRecorder(media,{mimeType:mime,videoBitsPerSecond:10000000});
+ recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ recorder.onstop=()=>{
+  let aborted=abortRecording;
+  if(!aborted&&chunks.length){
+   let blob=new Blob(chunks,{type:"video/webm"});
+   if(downloadURL)URL.revokeObjectURL(downloadURL);
+   downloadURL=URL.createObjectURL(blob);
+   let a=document.createElement("a");
+   a.href=downloadURL;a.download="TINH-TINH-GPT-6.3-ASTRA-PRO.webm";
+   a.textContent="TẢI VIDEO WEBM";
+   a.style.color="#7efaff";
+   $("info").replaceChildren(a);
+   a.click();
+  }else{
+   $("info").textContent=aborted?"Đã dừng ghi video.":"Không ghi được video. Hãy thử lại.";
+  }
+  chunks=[];stopMedia();closeAudio();
+  recorder=null;recording=false;
+  $("status").textContent="";
+  $("menu").classList.remove("hide");
+  $("play").disabled=false;$("record").disabled=false;
+ };
+ recorder.onerror=()=>{
+  abortRecording=true;
+  $("status").textContent="LỖI GHI VIDEO";
+ };
+ recorder.start(1000);
+}
+function finish(abort=false){
+ running=false;cancelAnimationFrame(frame);
+ if("speechSynthesis" in window)window.speechSynthesis.cancel();
+ $("tools").classList.remove("show");
+ if(recording&&recorder&&recorder.state!=="inactive"){
+  abortRecording=abort;
+  $("status").textContent=abort?"ĐANG DỪNG":"ĐANG HOÀN TẤT VIDEO...";
+  recorder.stop();
+ }else{
+  stopMedia();closeAudio();
+  $("menu").classList.remove("hide");
+  $("status").textContent="";
+  recording=false;
+ }
+ $("play").textContent="▶ XEM LẠI";
+ $("progress").style.width="0";
+}
+function animate(now){
+ if(!running)return;
+ let t=Math.min(D,(now-started)/1000);
+ draw(t);speak(t);
+ $("progress").style.width=(t/D*100)+"%";
+ if(recording)$("status").textContent="● REC  "+Math.floor(t)+" / 45 GIÂY";
+ if(t>=D){finish();return}
+ frame=requestAnimationFrame(animate);
+}
+function start(exportMode=false){
+ if(running||recording)return;
+ speechIndex=0;recording=exportMode;
+ $("progress").style.width="0";
+ $("menu").classList.add("hide");
+ $("tools").classList.remove("show");
+ $("again").disabled=exportMode;
+ if("speechSynthesis" in window)window.speechSynthesis.cancel();
+ try{music()}catch(e){closeAudio()}
+ draw(0);
+ if(exportMode){
+  try{
+   recordingSetup();
+   $("play").disabled=true;$("record").disabled=true;
+  }catch(e){
+   recording=false;stopMedia();closeAudio();
+   $("menu").classList.remove("hide");
+   $("info").textContent="Trình duyệt này không hỗ trợ ghi WebM theo cấu hình yêu cầu. Hãy thử Chrome hoặc Edge trên máy tính.";
+   return;
+  }
+ }
+ running=true;started=performance.now();
+ frame=requestAnimationFrame(animate);
+}
+$("play").onclick=()=>start(false);
+$("record").onclick=()=>start(true);
+$("again").onclick=()=>{
+ if(recording)return;
+ finish(true);start(false);
+};
+$("exit").onclick=()=>finish(true);
+$("mute").onclick=()=>{
+ muted=!muted;
+ if(ac&&master)master.gain.setTargetAtTime(muted?0:.47,ac.currentTime,.03);
+ $("mute").textContent=muted?"♫ BẬT NHẠC":"♫ TẮT NHẠC";
+};
+function fullscreen(){
+ if(document.fullscreenElement)document.exitFullscreen();
+ else if(document.documentElement.requestFullscreen)
+ document.documentElement.requestFullscreen().catch(()=>{});
+}
+$("fs").onclick=fullscreen;
+function tools(){
+ if(!running)return;
+ $("tools").classList.add("show");
+ clearTimeout(hideTimer);hideTimer=setTimeout(()=>$("tools").classList.remove("show"),2300);
+}
+document.addEventListener("mousemove",tools);
+document.addEventListener("touchstart",tools,{passive:true});
+document.addEventListener("keydown",e=>{
+ if(e.key.toLowerCase()==="f")fullscreen();
+ if(e.key.toLowerCase()==="m")$("mute").click();
+ if(e.code==="Space"&&!running&&!recording){e.preventDefault();start(false)}
+});
+if("speechSynthesis" in window)window.speechSynthesis.getVoices();
+draw(0);
+</script>
+</body>
+</html>
